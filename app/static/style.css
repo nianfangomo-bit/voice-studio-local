@@ -447,7 +447,8 @@ textarea{resize:vertical;line-height:1.65}
 .emo-chip:hover:not(:disabled){border-color:var(--accent);color:var(--accent);background:#f4faf6}
 .emo-chip.active{background:#dff0e5;border-color:var(--accent);color:var(--accent);font-weight:600}
 .cue-emo-panel{margin-top:12px;padding-top:12px;border-top:1px dashed var(--border)}
-.cue-emo-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,.85fr);gap:14px;align-items:start}
+.cue-emo-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,.85fr);gap:14px;align-items:start}
+.cue-editor .field-label{flex-wrap:wrap;gap:2px 8px}
 
 .engine-switch{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 18px}
 .engine-tab{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:12px 14px;border-radius:10px;background:var(--surface-subtle);border:1.5px solid var(--border);color:var(--ink);text-align:left}

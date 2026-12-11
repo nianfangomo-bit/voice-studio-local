@@ -253,7 +253,7 @@ function App() {
         <div className="brand-mark"><Icon name="brand" size={20}/></div>
         <div>
           <b>声线<span>工作室</span></b>
-          <small>{isIndexTTS ? 'INDEXTTS-2.5 · ZERO-SHOT' : 'VOICE STUDIO · LOCAL'}</small>
+          <small>{isIndexTTS ? 'INDEXTTS-2.5 · LOCAL' : 'VOICE STUDIO · LOCAL'}</small>
         </div>
       </div>
 
@@ -1078,10 +1078,10 @@ function Segment({segment: s, index, projectId, isIndexTTS, emoPresets, disabled
     {editing && (
       <div className="cue-editor">
         <div className="form-grid">
-          <Field label="读出来的文字" hint={isIndexTTS ? '支持多音字拼音标注，如 <行|XING2>' : '给 AI 朗读，可用同音字/展开写法'}>
+          <Field label="读出来的文字" hint={isIndexTTS ? '支持 <字|PINYIN> 标注' : '可用同音字/展开写法'}>
             <textarea aria-label={`第${index + 1}段朗读`} disabled={disabled} value={spoken} onChange={e => S(e.target.value)} rows="3"/>
           </Field>
-          <Field label="字幕显示的文字" hint="导出到 SRT，修改不影响音频缓存">
+          <Field label="字幕显示的文字" hint="修改不影响音频缓存">
             <textarea aria-label={`第${index + 1}段字幕`} disabled={disabled} value={display} onChange={e => D(e.target.value)} rows="3"/>
           </Field>
         </div>
@@ -1093,7 +1093,7 @@ function Segment({segment: s, index, projectId, isIndexTTS, emoPresets, disabled
                 <span className="field-label">本句情绪控制</span>
                 <EmotionPicker value={emo} onChange={setEmo} presets={emoPresets} allowInherit={true} disabled={disabled}/>
               </div>
-              <Field label="单句语速覆盖（可选）" hint="留空跟随项目全局语速">
+              <Field label="单句语速（可选）" hint="留空跟随项目">
                 <input
                   type="number"
                   min="0.6"
