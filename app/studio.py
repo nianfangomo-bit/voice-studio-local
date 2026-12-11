@@ -277,27 +277,46 @@ class Studio:
         except ValueError:
             return {}
 
-    # 中文维护：校验用户信任和必要文件，空闲时保存路径与引擎指纹，不安装依赖。
+    # 中文维护：校验用户信任和必要文件，空闲时保存路径与引擎指纹，不安装依赖。支持 IndexTTS-2.5 与 GPT-SoVITS 双内核。
     def configure(self, data, verify_runtime=False):
         if data.get('trusted') is not True:
             raise ValueError('请确认这是可信的本地引擎与配音程序。')
-        engine = Path(data['engine']).resolve()
-        runtime = require_file(data.get('runtime') or engine / 'runtime' / 'python.exe')
-        if runtime.name.lower() != 'python.exe':
+        from indextts_engine import detect_engine_type, engine_entry_file, resolve_default_runtime, resolve_checkpoints_dir
+        engine = Path(data['engine']).expanduser().resolve()
+        engine_type = detect_engine_type(engine)
+        entry_file = require_file(engine_entry_file(engine, engine_type))
+        runtime_raw = str(data.get('runtime') or '').strip()
+        runtime = require_file(runtime_raw or resolve_default_runtime(engine, engine_type))
+        if runtime.name.lower() not in ('python.exe', 'python'):
             raise ValueError('请选择可信环境中的 python.exe，不接受其他程序。')
-        require_file(engine / 'GPT_SoVITS' / 'TTS_infer_pack' / 'TTS.py')
-        legacy = Path(data['legacy']).resolve()
-        core = require_file(legacy / 'voice_tool' / 'main.py')
-        ffmpeg = require_file(data.get('ffmpeg') or shutil.which('ffmpeg') or '')
+        ffmpeg_raw = str(data.get('ffmpeg') or '').strip()
+        ffmpeg = require_file(ffmpeg_raw or shutil.which('ffmpeg') or '')
         if ffmpeg.name.lower() not in ('ffmpeg.exe', 'ffmpeg'):
             raise ValueError('请选择 FFmpeg 可执行文件')
+        checkpoints_str = ''
+        legacy_str = ''
+        legacy_hash = ''
+        if engine_type == 'indextts25':
+            checkpoints = resolve_checkpoints_dir(engine, data.get('checkpoints', ''))
+            checkpoints_str = str(checkpoints)
+            if str(data.get('legacy') or '').strip():
+                legacy_path = Path(data['legacy']).expanduser().resolve()
+                core = require_file(legacy_path / 'voice_tool' / 'main.py')
+                legacy_str = str(legacy_path)
+                legacy_hash = digest(core)
+        else:
+            legacy_path = Path(data['legacy']).expanduser().resolve()
+            core = require_file(legacy_path / 'voice_tool' / 'main.py')
+            legacy_str = str(legacy_path)
+            legacy_hash = digest(core)
         with self.lock:
             if self.busy():
                 raise ValueError('任务运行时不能修改环境。请等待或取消任务。')
             previous = self.settings()
-            selected = {'id': 'local', 'engine': str(engine), 'runtime': str(runtime),
-                'legacy': str(legacy), 'legacy_hash': digest(core), 'ffmpeg': str(ffmpeg),
-                'engine_hash': digest(engine / 'GPT_SoVITS' / 'TTS_infer_pack' / 'TTS.py'), 'version': 'v2Pro',
+            version_label = 'IndexTTS-2.5' if engine_type == 'indextts25' else 'v2Pro'
+            selected = {'id': 'local', 'engine_type': engine_type, 'engine': str(engine), 'runtime': str(runtime),
+                'checkpoints': checkpoints_str, 'legacy': legacy_str, 'legacy_hash': legacy_hash, 'ffmpeg': str(ffmpeg),
+                'engine_hash': digest(entry_file), 'version': version_label,
                 'environment_name': str(data.get('environment_name') or engine.name)[:100],
                 'validation': 'paths_only'}
             if verify_runtime:
@@ -305,7 +324,7 @@ class Studio:
                 if report.get('ok') is not True:
                     raise ValueError('新环境未通过检查，原配置保留。' + report.get('detail', '请使用经过验证的完整环境。'))
                 selected.update(validation='dependencies_and_cuda', validation_report=report)
-            if previous and any(previous.get(k) != selected.get(k) for k in ('engine', 'runtime', 'legacy', 'ffmpeg')):
+            if previous and any(previous.get(k) != selected.get(k) for k in ('engine_type', 'engine', 'runtime', 'checkpoints', 'legacy', 'ffmpeg')):
                 self.save('environment_history', {'id': uid(), 'created': time.time(), 'settings': previous})
             return self.save('settings', selected)
 
@@ -329,7 +348,8 @@ class Studio:
         s = self.settings()
         checks = [{'name': '项目磁盘可用空间', 'ok': shutil.disk_usage(self.root).free > 2 * 1024**3,
                    'detail': f'{shutil.disk_usage(self.root).free / 1024**3:.1f} GB'}]
-        for key in ('runtime', 'engine', 'legacy', 'ffmpeg'):
+        keys = ('runtime', 'engine', 'checkpoints', 'ffmpeg') if s.get('engine_type') == 'indextts25' else ('runtime', 'engine', 'legacy', 'ffmpeg')
+        for key in keys:
             checks.append({'name': key, 'ok': bool(s.get(key) and Path(s[key]).exists()), 'detail': s.get(key, '尚未配置')})
         gpu = shutil.which('nvidia-smi')
         if gpu:
@@ -351,7 +371,7 @@ class Studio:
                                'versions': {k: report[k] for k in ('python', 'torch', 'cuda', 'torchaudio') if k in report}})
         return checks
 
-    # 中文维护：验证模型来源确认与参考音频时长，复制参考录音并保存权重指纹。
+    # 中文维护：验证模型来源确认与参考音频时长，支持 IndexTTS-2.5 零样本参考音频与 GPT-SoVITS 权重组合。
     def import_voice(self, data):
         s = self.settings()
         if not s:
@@ -359,8 +379,30 @@ class Studio:
         if data.get('authorized') is not True or data.get('trusted') is not True:
             raise ValueError('导入前需确认素材授权和模型来源可信。')
         name = str(data.get('name', '')).strip()
+        if not name:
+            raise ValueError('声线名称不能为空。')
+        requested_type = str(data.get('engine_type') or '').strip()
+        is_indextts = requested_type == 'indextts25' or (
+            not requested_type and s.get('engine_type') == 'indextts25' and not data.get('gpt') and not data.get('sovits')
+        )
+        if is_indextts:
+            from indextts_engine import REF_AUDIO_SUFFIXES, normalize_reference_audio
+            if s.get('engine_type') != 'indextts25':
+                raise ValueError('当前环境不是 IndexTTS-2.5，请先在环境设置切换到 IndexTTS-2.5 引擎。')
+            ref = require_file(data['reference'], REF_AUDIO_SUFFIXES)
+            ident = uid()
+            dest = self.root / 'voices' / ident / 'reference.wav'
+            duration = normalize_reference_audio(s['ffmpeg'], ref, dest)
+            note = str(data.get('prompt_text', '')).strip() or f'零样本参考音频（{duration:.1f} 秒 · 免训练）'
+            now = time.time()
+            voice = {'id': ident, 'name': name, 'version': 1, 'status': 'published', 'engine_type': 'indextts25',
+                     'gpt': '', 'sovits': '', 'gpt_hash': '', 'sovits_hash': '',
+                     'reference': str(dest), 'reference_hash': digest(dest), 'duration_sec': duration,
+                     'prompt_text': note, 'authorization': str(data.get('authorization', '用户确认拥有使用授权')),
+                     'engine_hash': s['engine_hash'], 'engine_version': s['version'], 'created': now, 'published': now}
+            return self.save('voices', voice)
         prompt = str(data.get('prompt_text', '')).strip()
-        if not name or not prompt:
+        if not prompt:
             raise ValueError('声线名称和参考录音原文不能为空。')
         gpt = require_file(data['gpt'], {'.ckpt'})
         sovits = require_file(data['sovits'], {'.pth'})
@@ -373,11 +415,21 @@ class Studio:
         dest = self.root / 'voices' / ident / 'reference.wav'
         dest.parent.mkdir(parents=True)
         shutil.copy2(ref, dest)
-        voice = {'id': ident, 'name': name, 'version': 1, 'status': 'imported', 'gpt': str(gpt), 'sovits': str(sovits),
+        voice = {'id': ident, 'name': name, 'version': 1, 'status': 'imported', 'engine_type': 'gpt_sovits',
+                 'gpt': str(gpt), 'sovits': str(sovits),
                  'gpt_hash': digest(gpt), 'sovits_hash': digest(sovits), 'reference': str(dest), 'reference_hash': digest(dest),
+                 'duration_sec': round(duration, 2),
                  'prompt_text': prompt, 'authorization': str(data.get('authorization', '用户确认拥有使用授权')),
                  'engine_hash': s['engine_hash'], 'engine_version': s['version'], 'created': time.time()}
         return self.save('voices', voice)
+
+    # 中文维护：读取当前环境对应的文本分段与校验模块；IndexTTS-2.5 无需旧版外部工作流。
+    def _text_core(self):
+        s = self.settings()
+        if s.get('engine_type') == 'indextts25' or not s.get('legacy'):
+            import indextts_engine
+            return indextts_engine
+        return load_legacy(s)
 
     # 中文维护：检查全局或指定项目是否存在排队、运行、取消中的任务；隔离期间一律视为忙。
     def busy(self, project=None):
@@ -386,23 +438,36 @@ class Studio:
         return any(j['state'] in ('queued', 'running', 'cancelling') and (not project or j['project_id'] == project)
                    for j in self.all('jobs'))
 
-    # 中文维护：保留原文并按标点分段，固定所选声线快照及三种文本字段。
+    # 中文维护：保留原文并按标点分段，固定所选声线快照及三种文本字段，兼容情绪与多语种参数。
     def create_project(self, data):
+        from indextts_engine import SUPPORTED_LANGS, SUPPORTED_EXPORT_SR, normalize_emotion_fields
         text = str(data.get('text', '')).strip()
         if not text or len(text) > 30000:
             raise ValueError('请输入 1～30000 字文案。')
         voice = self.get('voices', data['voice_id'])
-        core = load_legacy(self.settings())
+        core = self._text_core()
         segments = [{'id': uid(), 'original': a.text, 'spoken': a.text, 'display': a.text,
-                     'paragraph': a.paragraph_break, 'audio': None, 'history': []} for a in core.split_script(text)]
+                     'paragraph': a.paragraph_break, 'audio': None, 'history': [],
+                     'emo_mode': 'inherit', 'emo_preset': '', 'emo_text': '', 'emo_alpha': 0.65, 'speed': None}
+                    for a in core.split_script(text)]
         if any(len(seg['spoken']) > 3000 for seg in segments):
             raise ValueError('单段超过 3000 字，请增加句号或分号后再创建。')
+        is_indextts = voice.get('engine_type') == 'indextts25'
+        lang = str(data.get('lang') or 'ZH').strip().upper()
+        if lang not in SUPPORTED_LANGS:
+            raise ValueError('不支持的语言：' + lang)
+        export_sr = int(data.get('export_sr') or (44100 if is_indextts else 32000))
+        if export_sr not in SUPPORTED_EXPORT_SR:
+            raise ValueError('导出采样率仅支持 32000 / 44100 / 48000 Hz。')
+        emo = normalize_emotion_fields(data, allow_inherit=False)
         return self.save('projects', {'id': uid(), 'name': str(data.get('name') or text[:18]), 'original': text,
-                         'voice': voice, 'segments': segments, 'gap_ms': 180, 'paragraph_gap_ms': 420,
-                         'speed': 1.0, 'exports': [], 'created': time.time(), 'dirty': True})
+                         'voice': voice, 'segments': segments, 'gap_ms': 220 if is_indextts else 180,
+                         'paragraph_gap_ms': 420, 'speed': 1.0, 'lang': lang, 'export_sr': export_sr,
+                         **emo, 'exports': [], 'created': time.time(), 'dirty': True})
 
-    # 中文维护：仅空闲时修改指定片段的朗读和字幕文本，保留已有音频历史。
+    # 中文维护：仅空闲时修改指定片段的朗读、字幕、单句情绪和单句语速，保留已有音频历史。
     def edit_segment(self, project_id, segment_id, data):
+        from indextts_engine import normalize_emotion_fields
         with self.lock:
             if self.busy(project_id):
                 raise ValueError('此项目正在生成，请先取消或等待完成后修改。')
@@ -415,11 +480,29 @@ class Studio:
                 if not value or len(value) > 3000:
                     raise ValueError('每段朗读和字幕需为 1～3000 字。')
                 seg[field] = value
+            if any(k in data for k in ('emo_mode', 'emo_preset', 'emo_text', 'emo_alpha')):
+                merged = {
+                    'emo_mode': data.get('emo_mode', seg.get('emo_mode', 'inherit')),
+                    'emo_preset': data.get('emo_preset', seg.get('emo_preset', '')),
+                    'emo_text': data.get('emo_text', seg.get('emo_text', '')),
+                    'emo_alpha': data.get('emo_alpha', seg.get('emo_alpha', 0.65)),
+                }
+                seg.update(normalize_emotion_fields(merged, allow_inherit=True))
+            if 'speed' in data:
+                raw_speed = data.get('speed')
+                if raw_speed is None or raw_speed == '':
+                    seg['speed'] = None
+                else:
+                    spd = float(raw_speed)
+                    if not 0.6 <= spd <= 1.5:
+                        raise ValueError('单句语速范围 0.6～1.5。')
+                    seg['speed'] = round(spd, 2)
             p['dirty'] = True
             return self.save('projects', p)
 
-    # 中文维护：在合法范围内保存语速和停顿，标记成品需要重新合成。
+    # 中文维护：在合法范围内保存语速、停顿、语言、采样率与默认情绪，标记成品需要重新合成。
     def options(self, project_id, data):
+        from indextts_engine import SUPPORTED_LANGS, SUPPORTED_EXPORT_SR, normalize_emotion_fields
         with self.lock:
             if self.busy(project_id):
                 raise ValueError('生成期间不能修改参数')
@@ -427,13 +510,45 @@ class Studio:
             speed, gap = float(data['speed']), int(data['gap_ms'])
             if not .6 <= speed <= 1.5 or not 0 <= gap <= 3000:
                 raise ValueError('语速范围 0.6～1.5；句间停顿范围 0～3000 毫秒。')
-            p.update(speed=speed, gap_ms=gap, dirty=True)
+            updates = {'speed': round(speed, 2), 'gap_ms': gap, 'dirty': True}
+            if 'paragraph_gap_ms' in data and data['paragraph_gap_ms'] not in (None, ''):
+                pgap = int(data['paragraph_gap_ms'])
+                if not 0 <= pgap <= 5000:
+                    raise ValueError('段落停顿范围 0～5000 毫秒。')
+                updates['paragraph_gap_ms'] = pgap
+            if 'lang' in data and data['lang']:
+                lang = str(data['lang']).strip().upper()
+                if lang not in SUPPORTED_LANGS:
+                    raise ValueError('不支持的语言：' + lang)
+                updates['lang'] = lang
+            if 'export_sr' in data and data['export_sr'] not in (None, ''):
+                sr = int(data['export_sr'])
+                if sr not in SUPPORTED_EXPORT_SR:
+                    raise ValueError('导出采样率仅支持 32000 / 44100 / 48000 Hz。')
+                updates['export_sr'] = sr
+            if any(k in data for k in ('emo_mode', 'emo_preset', 'emo_text', 'emo_alpha')):
+                merged = {
+                    'emo_mode': data.get('emo_mode', p.get('emo_mode', 'auto')),
+                    'emo_preset': data.get('emo_preset', p.get('emo_preset', '')),
+                    'emo_text': data.get('emo_text', p.get('emo_text', '')),
+                    'emo_alpha': data.get('emo_alpha', p.get('emo_alpha', 0.65)),
+                }
+                updates.update(normalize_emotion_fields(merged, allow_inherit=False))
+            p.update(updates)
             return self.save('projects', p)
 
-    # 中文维护：根据朗读文本、声线和生成参数计算缓存键；字幕与停顿不影响音频缓存。
+    # 中文维护：根据朗读文本、声线、情绪和生成参数计算缓存键；字幕与停顿不影响音频缓存。
     @staticmethod
     def fingerprint(p, seg):
         v = p['voice']
+        if v.get('engine_type') == 'indextts25':
+            from indextts_engine import resolve_segment_emotion, resolve_segment_speed
+            emo = resolve_segment_emotion(p, seg)
+            eff_speed = resolve_segment_speed(p, seg)
+            value = ['indextts25', seg['spoken'], eff_speed, p.get('lang', 'ZH'),
+                     emo['emo_mode'], emo['emo_preset'], emo['emo_text'], emo['emo_alpha'],
+                     v['reference_hash'], v['engine_hash']]
+            return hashlib.sha256(json.dumps(value, ensure_ascii=False).encode()).hexdigest()
         value = [seg['spoken'], p['speed'], v['gpt_hash'], v['sovits_hash'], v['reference_hash'],
                  v['prompt_text'], v['engine_hash'], 'zh', 'cut0', 1.35, 15, 1.0, 32]
         return hashlib.sha256(json.dumps(value, ensure_ascii=False).encode()).hexdigest()
@@ -1299,10 +1414,11 @@ class Studio:
         eid = uid()
         folder = self.root / 'projects' / p['id'] / 'exports' / eid
         folder.mkdir(parents=True)
-        core = load_legacy(self.settings())
+        core = self._text_core()
         position = 0
         cues, manifest_segments = [], []
-        with wave.open(str(folder / 'narration.wav'), 'wb') as out:
+        narration_path = folder / 'narration.wav'
+        with wave.open(str(narration_path), 'wb') as out:
             out.setparams((1, 2, 32000, 0, 'NONE', 'not compressed'))
             for i, seg in enumerate(p['segments']):
                 if seg['audio'].get('sha256') and digest(seg['audio']['path']) != seg['audio']['sha256']:
@@ -1321,10 +1437,19 @@ class Studio:
                 end = round(position * 1000 / 32000)
                 cues.append(f'{i+1}\n{core.fmt_srt_time(start)} --> {core.fmt_srt_time(end)}\n{seg["display"]}\n')
                 manifest_segments.append(dict(seg, start_ms=start, end_ms=end))
+        export_sr = int(p.get('export_sr') or 32000)
+        ffmpeg = self.settings().get('ffmpeg')
+        if export_sr != 32000 and ffmpeg and Path(ffmpeg).is_file():
+            resampled = folder / 'narration.resampled.wav'
+            subprocess.run([str(ffmpeg), '-y', '-loglevel', 'error', '-i', str(narration_path),
+                            '-ac', '1', '-ar', str(export_sr), '-c:a', 'pcm_s16le', str(resampled)],
+                           check=True, creationflags=HIDDEN)
+            resampled.replace(narration_path)
         (folder / 'subtitles.srt').write_text('\n'.join(cues), encoding='utf-8')
         (folder / 'script.txt').write_text(p['original'], encoding='utf-8')
         timeline = {'schema_version': '1.0', 'project_id': p['id'], 'duration_ms': round(position * 1000 / 32000),
-                    'source': {'type': 'gpt_sovits', 'video': None, 'audio': 'narration.wav', 'script': 'script.txt', 'subtitle': 'subtitles.srt'},
+                    'sample_rate': export_sr,
+                    'source': {'type': p['voice'].get('engine_type', 'gpt_sovits'), 'video': None, 'audio': 'narration.wav', 'script': 'script.txt', 'subtitle': 'subtitles.srt'},
                     'segments': [{'id': s['id'], 'start_ms': s['start_ms'], 'end_ms': s['end_ms'], 'text': s['display'],
                                   'speaker': p['voice']['name'], 'source': 'srt'} for s in manifest_segments]}
         atomic_json(folder / 'timeline.json', timeline)
@@ -1337,7 +1462,9 @@ class Studio:
             package_segments.append({k: seg[k] for k in ('id', 'original', 'spoken', 'display', 'start_ms', 'end_ms')} |
                                     {'audio': rel, 'generation': {k: v for k, v in seg['audio'].items() if k != 'path'}})
         atomic_json(folder / 'manifest.json', {'schema_version': '1.0', 'project_id': p['id'], 'original': p['original'],
-                    'voice_id': p['voice']['id'], 'voice_version': p['voice']['version'], 'voice_model_hashes': [p['voice']['gpt_hash'], p['voice']['sovits_hash']],
+                    'voice_id': p['voice']['id'], 'voice_version': p['voice']['version'],
+                    'engine_type': p['voice'].get('engine_type', 'gpt_sovits'), 'sample_rate': export_sr,
+                    'voice_model_hashes': [p['voice'].get('gpt_hash', ''), p['voice'].get('sovits_hash', '')],
                     'engine_hash': p['voice']['engine_hash'], 'reference_hash': p['voice']['reference_hash'],
                     'subtitle_precision': 'sentence', 'speed': p['speed'], 'gap_ms': p['gap_ms'],
                     'paragraph_gap_ms': p['paragraph_gap_ms'], 'segments': package_segments})
@@ -1372,9 +1499,13 @@ class Studio:
             for s in p['segments']:
                 s['current'] = self.current(p, s)
         jobs = [{k: v for k, v in j.items() if k != 'request'} for j in self.all('jobs')]
+        from indextts_engine import EMOTION_PRESETS, SUPPORTED_LANGS, SUPPORTED_EXPORT_SR
         return {'settings': self.settings(), 'voices': self.all('voices'), 'projects': projects, 'jobs': jobs,
                 'datasets': self.all('datasets'), 'environment_history': self.all('environment_history')[:10],
-                'queue_pause': self.pause_status()}
+                'queue_pause': self.pause_status(),
+                'emotion_presets': [{'id': k, 'label': v['label']} for k, v in EMOTION_PRESETS.items()],
+                'supported_langs': list(SUPPORTED_LANGS),
+                'supported_export_sr': list(SUPPORTED_EXPORT_SR)}
 
     # 中文维护：向界面和诊断摘要说明队列为何暂停，以及用户可执行的恢复方式。
     def pause_status(self):

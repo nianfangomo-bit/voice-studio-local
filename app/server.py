@@ -104,10 +104,58 @@ def make_app(studio, token, port):
         from hardware_advisor import inspect_hardware
         return inspect_hardware()
 
-    # 中文维护：导入用户明确授权且可信的模型组合与参考录音。
+    # 中文维护：导入用户明确授权且可信的模型组合或 IndexTTS-2.5 零样本参考录音。
     @app.post('/api/voices')
     def voices(data: dict):
         return studio.import_voice(data)
+
+    # 中文维护：流式上传 3～30 秒参考录音并立即创建 IndexTTS-2.5 零样本声线（免训练）。
+    @app.post('/api/voices/upload')
+    async def voice_upload(request: Request, name: str, filename: str, authorization: str = '本人录制并拥有使用权', prompt_text: str = ''):
+        from indextts_engine import REF_AUDIO_SUFFIXES
+        from studio import uid
+        max_ref_bytes = 64 * 1024 * 1024
+        suffix = Path(filename).suffix.lower()
+        if suffix not in REF_AUDIO_SUFFIXES:
+            raise ValueError('仅支持 WAV / MP3 / M4A / FLAC / OGG / AAC 音频文件。')
+        if int(request.headers.get('content-length', '0')) > max_ref_bytes:
+            raise ValueError('单条参考录音不能超过 64 MB，请截取 5～15 秒清晰人声。')
+        uploads = studio.root / 'voices' / '_uploads'
+        uploads.mkdir(parents=True, exist_ok=True)
+        temp_file = uploads / (uid() + suffix)
+        size = 0
+        try:
+            with temp_file.open('xb') as stream:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > max_ref_bytes:
+                        raise ValueError('单条参考录音超过 64 MB，未导入。')
+                    stream.write(chunk)
+            if not size:
+                raise ValueError('上传的录音文件为空，请重新选择。')
+            return studio.import_voice({
+                'engine_type': 'indextts25',
+                'name': name,
+                'reference': str(temp_file),
+                'prompt_text': prompt_text,
+                'authorization': authorization,
+                'authorized': True,
+                'trusted': True,
+            })
+        finally:
+            temp_file.unlink(missing_ok=True)
+
+    # 中文维护：试听本机声线库中已保存的参考录音，严格限定在项目数据目录内。
+    @app.get('/api/voices/{vid}/audio')
+    def voice_audio(vid: str):
+        v = studio.get('voices', vid)
+        ref = v.get('reference')
+        if not ref:
+            raise ValueError('声线缺少参考录音')
+        path = Path(ref).resolve()
+        if studio.root not in path.parents or not path.is_file():
+            raise ValueError('参考录音路径不属于当前项目库或文件缺失')
+        return FileResponse(path, media_type='audio/wav')
 
     # 中文维护：要求用户确认试听，并由业务层核实已生成未见文本后发布候选声线。
     @app.post('/api/voices/{vid}/publish')

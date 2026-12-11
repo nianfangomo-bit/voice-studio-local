@@ -35,7 +35,7 @@ class MaintenanceSecurityTests(unittest.TestCase):
     def test_all_api_routes_require_session(self):
         self.client.cookies.clear()
         routes = [r for r in self.app.routes if r.path.startswith('/api/')]
-        self.assertEqual(len(routes), 23)
+        self.assertEqual(len(routes), 25)
         for route in routes:
             method = sorted(route.methods - {'HEAD', 'OPTIONS'})[0]
             path = route.path
@@ -43,6 +43,15 @@ class MaintenanceSecurityTests(unittest.TestCase):
                 path = path.replace('{'+parameter+'}', 'fixture')
             with self.subTest(path=path):
                 self.assertEqual(self.client.request(method, path).status_code, 401)
+
+    # 参考录音试听接口不得读取数据目录外的任意文件。
+    def test_voice_audio_rejects_external_path(self):
+        outside = self.base / 'secret.wav'
+        outside.write_bytes(b'secret')
+        self.studio.save('voices', {'id': 'v1', 'name': 'test', 'reference': str(outside)})
+        response = self.client.get('/api/voices/v1/audio')
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn(b'secret', response.content)
 
     # 模拟记录被外部篡改，素材试听不能读取数据目录外的文件。
     def test_dataset_audio_rejects_external_path(self):

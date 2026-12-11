@@ -13,7 +13,7 @@ top = {'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md',
        '.gitignore', 'tested-environment.json', 'build-release.py', 'VERSION',
        'run-tests.ps1', 'run-tests.cmd'}
 app_files = {'environment_selection.py', 'tests/test_environment_selection.py', 'HardwareAdvisor.cs', 'HardwareAdvisor.exe', 'hardware_advisor.py', 'tests/test_hardware_advisor.py', 'runtime_guard.py', 'tests/test_runtime_guard.py', 'studio.py', 'server.py', 'launcher.py', 'training.py', 'training_probe.py', 'training_worker.py',
-             'inference_worker.py', 'engine_entry.py', 'worker_lease.py', '启动.cmd', 'build.cjs', 'package.json',
+             'inference_worker.py', 'indextts_engine.py', 'engine_entry.py', 'worker_lease.py', '启动.cmd', 'build.cjs', 'package.json',
              'ui/app.jsx', 'ui/Training.jsx', 'ui/HardwareAdvice.jsx', 'ui/voice-selection.mjs', 'static/index.html',
              'static/style.css', 'static/app.js', 'tests/test_studio.py',
              'tests/voice-selection.test.mjs', 'legacy/voice_tool/main.py'}
@@ -30,7 +30,8 @@ app_files.update({'tests/test_maintenance_security.py', 'tests/test_launcher.py'
                   'tests/test_data_migration.py', 'tests/test_launcher_entry.py',
                   'tests/test_queue_backoff.py', 'tests/test_recovery.py', 'tests/test_recovery_data.py',
                   'tests/test_restart_orphan.py', 'tests/test_training_preflight.py',
-                  'tests/test_worker_identity_recovery.py', 'tests/test_worker_lifecycle.py'})
+                  'tests/test_worker_identity_recovery.py', 'tests/test_worker_lifecycle.py',
+                  'tests/test_indextts_engine.py'})
 files = [root / p for p in sorted(top)] + [root / 'app' / p for p in sorted(app_files)]
 files += sorted((root / 'docs').glob('*.md')) + sorted((root / 'licenses').glob('*.txt'))
 files.append(root/'docs/maintenance-inventory.json')

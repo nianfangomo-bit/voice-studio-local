@@ -32,9 +32,10 @@ def summary(studio):
     counts = Counter(job.get('state') if job.get('state') in allowed else 'unknown' for job in jobs)
     settings = studio.settings()
     return {'schema': 'voice-safe-diagnostics-v1', 'app_version': version,
+            'engine_type': settings.get('engine_type', 'gpt_sovits'),
             'system': platform.system(), 'system_release': platform.release(),
             'configured_files_exist': {key: bool(settings.get(key) and Path(settings[key]).exists())
-                                       for key in ('engine', 'runtime', 'legacy', 'ffmpeg')},
+                                       for key in ('engine', 'runtime', 'checkpoints', 'legacy', 'ffmpeg')},
             'job_states': dict(counts), 'voice_count': len(studio.all('voices')),
             'project_count': len(studio.all('projects')),
             'privacy': '不含用户名、本机路径、任务 ID、文案、录音、权重和原始日志。此摘要不能代替完整故障日志。'}

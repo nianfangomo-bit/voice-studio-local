@@ -428,6 +428,38 @@ textarea{resize:vertical;line-height:1.65}
 .inline-empty{padding:20px;border-radius:10px;background:var(--surface-subtle);border:1px dashed var(--border-strong);text-align:center;color:var(--ink-2)}
 .inline-empty p{margin:0 0 12px}
 
+/* ── IndexTTS-2.5 Zero-Shot, Emotion & Engine Controls ──────── */
+.zeroshot-card{border-color:#c5decb;background:linear-gradient(180deg,#ffffff 0%,#f7fbf8 100%)}
+.zeroshot-card .dropzone{display:flex;align-items:center;gap:14px;padding:18px 20px;border-radius:12px;border:1.5px dashed #9fc5ac;background:#f1f7f3;cursor:pointer;transition:border-color .15s,background .15s}
+.zeroshot-card .dropzone:hover{border-color:var(--accent);background:#eaf4ee}
+.zeroshot-card .dropzone.has-file{border-style:solid;border-color:var(--accent);background:#e7f3eb}
+.zeroshot-card .dropzone strong{display:block;font-size:14px;color:var(--ink)}
+.zeroshot-card .dropzone p{margin:3px 0 0;font-size:12.5px}
+.voice-audio{width:100%;height:34px;margin:2px 0}
+
+.emo-box{padding:10px 12px;border-radius:10px;background:var(--surface-subtle);border:1px solid var(--border);display:flex;flex-direction:column;gap:9px}
+.emo-mode-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.pill-tab{padding:5px 11px;font-size:12px;border-radius:999px;background:#fff;border:1px solid var(--border-strong);color:var(--ink-2)}
+.pill-tab:hover:not(:disabled){border-color:var(--accent);color:var(--accent);background:#f4faf6}
+.pill-tab.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.emo-preset-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.emo-chip{padding:6px 8px;font-size:12px;border-radius:8px;background:#fff;border:1px solid var(--border);color:var(--ink-2);text-align:center}
+.emo-chip:hover:not(:disabled){border-color:var(--accent);color:var(--accent);background:#f4faf6}
+.emo-chip.active{background:#dff0e5;border-color:var(--accent);color:var(--accent);font-weight:600}
+.cue-emo-panel{margin-top:12px;padding-top:12px;border-top:1px dashed var(--border)}
+.cue-emo-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,.85fr);gap:14px;align-items:start}
+
+.engine-switch{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 18px}
+.engine-tab{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:12px 14px;border-radius:10px;background:var(--surface-subtle);border:1.5px solid var(--border);color:var(--ink);text-align:left}
+.engine-tab small{font-size:12px;color:var(--ink-2);font-weight:400}
+.engine-tab:hover:not(:disabled){border-color:var(--accent);background:#f4faf6}
+.engine-tab.active{border-color:var(--accent);background:#e7f3eb;box-shadow:0 0 0 2px rgba(27,94,69,.12)}
+.engine-tab.active strong{color:var(--accent)}
+
+@media(max-width:860px){
+  .cue-emo-grid,.engine-switch{grid-template-columns:1fr}
+}
+
 /* ── Responsive ─────────────────────────────────────────────── */
 @media(max-width:1160px){
   .workbench-grid,.settings-grid{grid-template-columns:1fr}
